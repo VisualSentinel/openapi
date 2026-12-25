@@ -6,6 +6,26 @@ This file tracks changes to the **spec itself**: added or removed endpoints, fie
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the spec uses [Semantic Versioning](https://semver.org/) in `info.version`.
 
+## [2.248.0] - 2026-12-26
+
+Resync with the live spec at https://visualsentinel.com/openapi.json as served on 2026-12-25 (the spec's own `info.version` still reads 2.248.0). 187 paths, 287 operations, as before.
+
+### Fixed
+
+* `POST /api/onboarding/start-no-card-trial`: the free trial needs no card for any owner with a verified email address. The mirror still said that the owner had to sign up with a work email. Saving a workspace's first site starts the trial by itself.
+
+### Added
+
+* The `alert` webhook: what a receiving URL gets by default, with the `OutgoingWebhook` schema.
+* The fields `Monitor.visualCaptureStalledAt` and `IncidentContext.earlierOnServer`.
+* The `Server Links` tag for the calls that connect monitors and servers.
+* The 400 answer on `DELETE /api/monitors` and the 503 answers on creating and changing monitors.
+
+### Changed
+
+* Clearer descriptions or answers on 24 more operations: bulk monitor changes, server links, content monitors, monitor checks, maintenance windows, notification channels, status page subscriptions and domain expiry.
+* `GET /api/integrations/google/authorize` is session-only.
+
 ## [2.248.0] - 2026-11-09
 
 Resync with the live spec at https://visualsentinel.com/openapi.json as served by Visual Sentinel 2.301.0 (the spec's own `info.version` reads 2.248.0). The mirror was last synced at 2.215.0. 187 paths, 287 operations.
