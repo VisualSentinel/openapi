@@ -15,9 +15,9 @@ OpenAPI 3.1.0 specification for the [Visual Sentinel](https://visualsentinel.com
 
 187 paths and 287 operations:
 
-* 183 operations accept an API key: monitors (including check regions, bulk changes, alert mutes and server links), incidents and incident updates (including resolving an incident), alert rules, alerts and alert groups, notification channels, status pages (monitors, groups, servers, branding), maintenance windows, servers, service dependencies and reports.
+* 182 operations accept an API key: monitors (including check regions, bulk changes, alert mutes and server links), incidents and incident updates (including resolving an incident), alert rules, alerts and alert groups, notification channels, status pages (monitors, groups, servers, branding), maintenance windows, servers, service dependencies and reports.
 * 32 operations are public and need no credentials: the free tools under `/api/tools/*`, public status pages and other public data.
-* 43 operations are session-only and marked with `SessionAuth` only: sign-in flows, billing changes, API key and member management, and the AI features (chat, AI insights, incident summaries, digests). An API key on them returns 403 `SESSION_REQUIRED`.
+* 45 operations are session-only and marked with `SessionAuth` only: sign-in flows, connecting Google, billing changes, API key and member management, and the AI features (chat, AI insights, incident summaries, digests). An API key on them returns 403 `SESSION_REQUIRED`.
 * 14 operations are marked `x-internal`: the health check, inbound webhooks, email tracking and other endpoints that are not part of the integration surface.
 * 14 operations are marked `deprecated`. They are retired: they always return 410 Gone and name the replacement.
 

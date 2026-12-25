@@ -46,6 +46,10 @@
       "description": "Server alert history and configuration"
     },
     {
+      "name": "Server Links",
+      "description": "Which of your servers each monitor's site runs on: automatic matches, confirmed links and dismissed suggestions"
+    },
+    {
       "name": "Notification Channels",
       "description": "Manage notification destinations (email, Slack, Discord, etc.)"
     },
@@ -1118,7 +1122,7 @@
             }
           },
           "403": {
-            "description": "Plan or role restriction: `LIMIT_EXCEEDED` (monitor or visual slot limit), `FEATURE_RESTRICTED`, `LOCATION_RESTRICTED`, `VISUAL_VIEWPORT_LIMIT`, or an API key without `monitors:write`.",
+            "description": "On `LIMIT_EXCEEDED`, stop the batch. Without a feature, the monitor limit applies. With `feature` set to `maxVisualMonitors`, the visual monitor limit applies. `VISUAL_PAGE_LIMIT` covers the page allowance. Other causes include `FEATURE_RESTRICTED`, `LOCATION_RESTRICTED`, `VISUAL_VIEWPORT_LIMIT` or a key without `monitors:write`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1146,6 +1150,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "On `PLAN_CHECK_UNAVAILABLE`, the service could not verify the plan. This request made no change. Wait before trying again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -1154,7 +1168,7 @@
           "Monitors"
         ],
         "summary": "Bulk delete monitors",
-        "description": "Delete multiple monitors at once.",
+        "description": "Deletes up to 2,000 monitors, like POST /api/monitors/bulk-delete. Requires the Owner or Admin role.",
         "operationId": "bulkDeleteMonitors",
         "requestBody": {
           "required": true,
@@ -1171,7 +1185,9 @@
                     "items": {
                       "type": "string",
                       "format": "uuid"
-                    }
+                    },
+                    "minItems": 1,
+                    "maxItems": 2000
                   }
                 }
               }
@@ -1191,8 +1207,33 @@
                     },
                     "deletedCount": {
                       "type": "integer"
+                    },
+                    "skipped": {
+                      "type": "array",
+                      "description": "Monitors not deleted, with the reason.",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string"
+                          }
+                        }
+                      }
                     }
                   }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No monitor ids in `ids`, or a body that is not a JSON object (`INVALID_JSON`, `INVALID_BODY`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -1313,6 +1354,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "On `PLAN_CHECK_UNAVAILABLE`, the service could not verify the plan. This request made no change. Wait before trying again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -1337,6 +1388,16 @@
         "responses": {
           "200": {
             "description": "Monitor deleted"
+          },
+          "404": {
+            "description": "Monitor not found: the id is unknown, belongs to another workspace, or the monitor was already deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -1451,8 +1512,15 @@
                               "SUCCESS",
                               "FAILURE",
                               "TIMEOUT",
-                              "ERROR"
-                            ]
+                              "ERROR",
+                              "UNKNOWN",
+                              "NODE_DEGRADED"
+                            ],
+                            "description": "UNKNOWN and NODE_DEGRADED mean the check could not be rated, for example because bot protection answered or the check could not run from that region."
+                          },
+                          "rated": {
+                            "type": "boolean",
+                            "description": "False when the check says nothing about the site, so it does not count toward uptime or alerts."
                           },
                           "statusCode": {
                             "type": [
@@ -2478,7 +2546,7 @@
           "Monitors"
         ],
         "summary": "Bulk update monitor alerts",
-        "description": "Changes alert settings and notification channels on up to 2,000 monitors in one all-or-nothing change. Every monitor and channel must belong to your organization, or nothing changes. Any role except Viewer; API keys need the `monitors:write` scope. Limited to 30 requests per minute per organization.",
+        "description": "Changes alert settings and notification channels on up to 2,000 monitors in one all-or-nothing change. Every monitor and channel must belong to your organization, or nothing changes. Requires the Owner, Admin or Developer role; API keys need the `monitors:write` scope. Limited to 30 requests per minute per organization.",
         "operationId": "bulkUpdateAlerts",
         "requestBody": {
           "required": true,
@@ -2528,7 +2596,7 @@
             }
           },
           "403": {
-            "description": "Viewer role, paused seat (code `SEAT_PAUSED_BY_PLAN`), missing or invalid CSRF token, the API key lacks the `monitors:write` scope or plan API access, a monitor ID is not in your organization or repeats, or a channel ID is not in your organization",
+            "description": "Member or Viewer role, paused seat (code `SEAT_PAUSED_BY_PLAN`), missing or invalid CSRF token, the API key lacks the `monitors:write` scope or plan API access, a monitor ID is not in your organization or repeats, or a channel ID is not in your organization",
             "content": {
               "application/json": {
                 "schema": {
@@ -2580,12 +2648,59 @@
         "tags": [
           "Monitors"
         ],
-        "summary": "Content change detection",
-        "description": "Check content changes for a URL.",
+        "summary": "Create a content monitor",
+        "description": "Create a saved content monitor that uses one monitor slot. Checks run on a schedule unless you set `enabled` to false. Supply `name`, `url` and at least one selector in `contentConfig.selectors` with `css`, `label` and `type` (include or exclude).",
         "operationId": "checkContent",
         "responses": {
-          "200": {
-            "description": "Content check result"
+          "201": {
+            "description": "Content monitor created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Monitor"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid content monitor settings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Check your role, content monitoring access, monitor allowance and check interval.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many creation requests. Wait before resuming the import.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "On `PLAN_CHECK_UNAVAILABLE`, the service could not verify the plan. This request made no change. Wait before trying again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -3187,7 +3302,7 @@
           "Notification Channels"
         ],
         "summary": "Create notification channel",
-        "description": "Create a notification channel. Channel types available depend on the plan (403 `PLAN_LIMIT_EXCEEDED`).",
+        "description": "Create a notification channel. Channel types available depend on the plan (403 `PLAN_LIMIT_EXCEEDED`). For `WEBHOOK`, see [outgoing webhook payloads and retries](https://docs.visualsentinel.com/guides/outgoing-webhooks).",
         "operationId": "createNotificationChannel",
         "requestBody": {
           "required": true,
@@ -3301,6 +3416,16 @@
         "responses": {
           "200": {
             "description": "Channel updated"
+          },
+          "400": {
+            "description": "Validation failed, required settings missing for the channel type, or a body that is not a JSON object (`INVALID_JSON`, `INVALID_BODY`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -3340,6 +3465,16 @@
         "responses": {
           "200": {
             "description": "Channel toggled"
+          },
+          "400": {
+            "description": "Validation failed, required settings missing for the channel type, or a body that is not a JSON object (`INVALID_JSON`, `INVALID_BODY`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -3374,7 +3509,7 @@
           "Notification Channels"
         ],
         "summary": "Test notification channel",
-        "description": "Send a test notification to verify the channel is configured correctly.",
+        "description": "Send a test notification to verify the channel is configured correctly. A default webhook receives a `channel_test` event. See [example payloads](https://docs.visualsentinel.com/guides/outgoing-webhooks).",
         "operationId": "testNotificationChannel",
         "parameters": [
           {
@@ -3936,7 +4071,7 @@
           "Alerts"
         ],
         "summary": "Pause all alerts",
-        "description": "Pause or resume all alerting for the organization. While paused, no notification channel receives alerts; alerts still appear in the dashboard. Each channel keeps its own on or off setting, so resuming does not turn on a channel that was switched off.",
+        "description": "Pause or resume all alerting for the organization. While paused, no notification channel receives alerts; alerts still appear in the dashboard. Each channel keeps its own on or off setting, so resuming does not turn on a channel that was switched off. Requires the Owner, Admin or Developer role.",
         "operationId": "pauseAllAlerts",
         "requestBody": {
           "required": true,
@@ -7033,7 +7168,7 @@
             }
           },
           "400": {
-            "description": "`title`, `startTime` or `endTime` missing or invalid, end not after start, longer than 90 days, or an unknown `recurrenceKind`.",
+            "description": "`title`, `startTime` or `endTime` missing or invalid, end not after start, longer than 90 days, an unknown `recurrenceKind`, or no monitor of this workspace in `monitorIds`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7127,7 +7262,7 @@
             }
           },
           "400": {
-            "description": "Invalid dates, end not after start, longer than 90 days, or an unknown `recurrenceKind`.",
+            "description": "Invalid dates, end not after start, longer than 90 days, an unknown `recurrenceKind`, a `monitorIds` list with no monitor of this workspace, or a body that is not a JSON object (`INVALID_JSON`, `INVALID_BODY`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -7291,13 +7426,18 @@
           "Integrations"
         ],
         "summary": "Initiate Google integration OAuth",
-        "description": "Redirect to Google OAuth for Search Console / Analytics integration.",
+        "description": "Redirect to Google OAuth for Search Console / Analytics integration. Requires the Owner, Admin or Developer role and a person signed in: API keys and connected assistants are refused.",
         "operationId": "googleIntegrationOAuth",
         "responses": {
           "302": {
             "description": "Redirect to Google"
           }
-        }
+        },
+        "security": [
+          {
+            "SessionAuth": []
+          }
+        ]
       }
     },
     "/api/integrations/google/callback": {
@@ -8610,7 +8750,7 @@
           "Onboarding"
         ],
         "summary": "Start no-card trial",
-        "description": "When trials without a card are available, starts a 10-day trial of a paid plan with no card, for the owner of an eligible workspace who signed up with a work email and has a verified address. Signed-in sessions only; API keys and support sessions are refused. Otherwise it answers with a code that says why (for example BUSINESS_EMAIL_REQUIRED, TRIAL_ALREADY_USED or NO_CARD_TRIAL_UNAVAILABLE); where the workspace can still have a trial with a card, start it from checkout instead (POST /api/billing/checkout). A request for a trial that is already running answers 200 with idempotent true and changes nothing.\n\nCodes: NO_CARD_TRIAL_UNAVAILABLE (403), OWNER_REQUIRED (403), BUSINESS_EMAIL_REQUIRED (403), EMAIL_VERIFICATION_REQUIRED (403), TRIAL_ALREADY_USED (409), TRIAL_DOMAIN_USED (409).",
+        "description": "Starts a 10-day trial of a paid plan with no card, for the owner of an eligible workspace who has a verified email address. Saving a workspace's first site starts its trial by itself, so most workspaces never need this call. Signed-in sessions only; API keys and support sessions are refused. Otherwise it answers with a code that says why (for example EMAIL_NOT_ACCEPTED, TRIAL_ALREADY_USED or NO_CARD_TRIAL_UNAVAILABLE); the workspace can still subscribe. A request for a trial that is already running answers 200 with idempotent true and changes nothing.\n\nCodes: NO_CARD_TRIAL_UNAVAILABLE (403), OWNER_REQUIRED (403), EMAIL_NOT_ACCEPTED (403), EMAIL_VERIFICATION_REQUIRED (403), TRIAL_ALREADY_USED (409), TRIAL_DOMAIN_USED (409).",
         "operationId": "startNoCardTrial",
         "security": [
           {
@@ -8696,7 +8836,7 @@
             "description": "Not signed in"
           },
           "403": {
-            "description": "An API key (code SESSION_REQUIRED), a support session (code NOT_DURING_SUPPORT_SESSION), a missing or invalid CSRF token, or a refusal: NO_CARD_TRIAL_UNAVAILABLE (this workspace cannot have a trial without a card), OWNER_REQUIRED (only the workspace owner can start it), BUSINESS_EMAIL_REQUIRED (not available for this email address; where the workspace can still have a trial, a trial with a card starts from checkout), EMAIL_VERIFICATION_REQUIRED (verify the email address first)",
+            "description": "An API key (code SESSION_REQUIRED), a support session (code NOT_DURING_SUPPORT_SESSION), a missing or invalid CSRF token, or a refusal: NO_CARD_TRIAL_UNAVAILABLE (this workspace cannot have a trial without a card), OWNER_REQUIRED (only the workspace owner can start it), EMAIL_NOT_ACCEPTED (not available for anonymous forwarding addresses), EMAIL_VERIFICATION_REQUIRED (verify the email address first)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8711,7 +8851,7 @@
                       "enum": [
                         "NO_CARD_TRIAL_UNAVAILABLE",
                         "OWNER_REQUIRED",
-                        "BUSINESS_EMAIL_REQUIRED",
+                        "EMAIL_NOT_ACCEPTED",
                         "EMAIL_VERIFICATION_REQUIRED",
                         "SESSION_REQUIRED",
                         "NOT_DURING_SUPPORT_SESSION"
@@ -9284,7 +9424,7 @@
           "Public"
         ],
         "summary": "Verify status page subscription",
-        "description": "Verify email subscription to a status page using the verification token.",
+        "description": "Verify email subscription to a status page using the verification token. This is the link in the verification email, opened by a person, so every outcome redirects to the page's confirmation page; it never answers JSON.",
         "operationId": "verifyStatusSubscription",
         "security": [],
         "parameters": [
@@ -9306,8 +9446,15 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": "Subscription verified"
+          "303": {
+            "description": "Redirect to `/status/{slug}/subscribed?result=<result>`, where `result` is `verified`, `already` (verified before), `expired` (link older than 7 days), `invalid` (unknown or missing token, or no public page with this slug) or `error`.",
+            "headers": {
+              "Location": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       }
@@ -9561,7 +9708,7 @@
           "Free Tools"
         ],
         "summary": "Domain expiry lookup (free, no auth)",
-        "description": "Looks up a domain registration's expiry date, registrar, registration date, and status locks via registry RDAP. Public endpoint, rate limited to 10 requests per 10 minutes per IP. Input must be a bare registrable domain (no scheme, path, or subdomain).",
+        "description": "Looks up a domain registration's expiry date, registrar, registration date, and status locks from the domain's public registration record. Public endpoint, rate limited to 10 requests per 10 minutes per IP. Input must be a bare registrable domain (no scheme, path, or subdomain).",
         "security": [],
         "requestBody": {
           "required": true,
@@ -9599,7 +9746,8 @@
                         "ok",
                         "unsupported_tld",
                         "lookup_failed",
-                        "not_found"
+                        "not_found",
+                        "no_public_expiry"
                       ]
                     },
                     "expiresAt": {
@@ -9675,11 +9823,31 @@
           "200": {
             "description": "Monitor restored"
           },
+          "403": {
+            "description": "Restoring a monitor uses a slot. On `LIMIT_EXCEEDED`, check available capacity before trying again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Monitor not found or not deleted"
           },
           "410": {
             "description": "Restore window has passed"
+          },
+          "503": {
+            "description": "On `PLAN_CHECK_UNAVAILABLE`, the service could not verify the plan. This request made no change. Wait before trying again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -10492,10 +10660,10 @@
     "/api/monitors/{id}/resolve": {
       "post": {
         "tags": [
-          "Monitors"
+          "Server Links"
         ],
         "summary": "Match a monitor to your servers",
-        "description": "Looks up the addresses the monitor's URL points to now (with origin addresses behind Cloudflare when a Cloudflare integration is connected), saves them on the monitor, and records matching servers as suggestions. Dismissed and manual links are never changed; automatic links can be confirmed, moved, or returned to a suggestion when the site's address changed. Takes no body. Any role except Viewer; API keys need the `monitors:write` scope.",
+        "description": "Looks up the addresses the monitor's URL points to now (with origin addresses behind Cloudflare when a Cloudflare integration is connected), saves them on the monitor, and records matching servers as suggestions. Dismissed and manual links are never changed; automatic links can be confirmed, moved, or returned to a suggestion when the site's address changed. Takes no body. Requires the Owner, Admin or Developer role; API keys need the `monitors:write` scope.",
         "operationId": "resolveMonitorServers",
         "parameters": [
           {
@@ -10531,7 +10699,7 @@
             }
           },
           "403": {
-            "description": "Viewer role, paused seat (code `SEAT_PAUSED_BY_PLAN`), missing or invalid CSRF token, or the API key lacks the `monitors:write` scope or plan API access",
+            "description": "Member or Viewer role, paused seat (code `SEAT_PAUSED_BY_PLAN`), missing or invalid CSRF token, or the API key lacks the `monitors:write` scope or plan API access",
             "content": {
               "application/json": {
                 "schema": {
@@ -10556,7 +10724,7 @@
     "/api/monitors/{id}/servers": {
       "get": {
         "tags": [
-          "Monitors"
+          "Server Links"
         ],
         "summary": "List servers linked to a monitor",
         "description": "Returns the servers confirmed as hosting this monitor's site, the automatic matches waiting for a decision, and the addresses from the last lookup. Dismissed links are not returned. API keys need the `monitors:read` scope.",
@@ -10608,10 +10776,10 @@
       },
       "post": {
         "tags": [
-          "Monitors"
+          "Server Links"
         ],
         "summary": "Link a server to a monitor",
-        "description": "Records that the monitor's site runs on this server, as a confirmed manual link. An existing suggested or dismissed link to the same server becomes a confirmed manual link. Any role except Viewer; API keys need the `monitors:write` scope.",
+        "description": "Records that the monitor's site runs on this server, as a confirmed manual link. An existing suggested or dismissed link to the same server becomes a confirmed manual link. Requires the Owner, Admin or Developer role; API keys need the `monitors:write` scope.",
         "operationId": "linkMonitorServer",
         "parameters": [
           {
@@ -10677,7 +10845,7 @@
             }
           },
           "403": {
-            "description": "Viewer role, paused seat (code `SEAT_PAUSED_BY_PLAN`), missing or invalid CSRF token, or the API key lacks the `monitors:write` scope or plan API access",
+            "description": "Member or Viewer role, paused seat (code `SEAT_PAUSED_BY_PLAN`), missing or invalid CSRF token, or the API key lacks the `monitors:write` scope or plan API access",
             "content": {
               "application/json": {
                 "schema": {
@@ -10702,10 +10870,10 @@
     "/api/monitors/{id}/servers/{msId}": {
       "patch": {
         "tags": [
-          "Monitors"
+          "Server Links"
         ],
         "summary": "Confirm or dismiss a server link",
-        "description": "`confirm` makes the link confirmed (source `auto`); `dismiss` hides it, and the server is not suggested again for this monitor. Any role except Viewer; API keys need the `monitors:write` scope.",
+        "description": "`confirm` makes the link confirmed (source `auto`); `dismiss` hides it, and the server is not suggested again for this monitor. Requires the Owner, Admin or Developer role; API keys need the `monitors:write` scope.",
         "operationId": "updateMonitorServerLink",
         "parameters": [
           {
@@ -10783,7 +10951,7 @@
             }
           },
           "403": {
-            "description": "Viewer role, paused seat (code `SEAT_PAUSED_BY_PLAN`), missing or invalid CSRF token, or the API key lacks the `monitors:write` scope or plan API access",
+            "description": "Member or Viewer role, paused seat (code `SEAT_PAUSED_BY_PLAN`), missing or invalid CSRF token, or the API key lacks the `monitors:write` scope or plan API access",
             "content": {
               "application/json": {
                 "schema": {
@@ -10806,10 +10974,10 @@
       },
       "delete": {
         "tags": [
-          "Monitors"
+          "Server Links"
         ],
         "summary": "Remove a server link",
-        "description": "Deletes the link. Unlike dismissing, a later lookup can suggest the same server again. Any role except Viewer; API keys need the `monitors:write` scope.",
+        "description": "Deletes the link. Unlike dismissing, a later lookup can suggest the same server again. Requires the Owner, Admin or Developer role; API keys need the `monitors:write` scope.",
         "operationId": "unlinkMonitorServer",
         "parameters": [
           {
@@ -10863,7 +11031,7 @@
             }
           },
           "403": {
-            "description": "Viewer role, paused seat (code `SEAT_PAUSED_BY_PLAN`), missing or invalid CSRF token, or the API key lacks the `monitors:write` scope or plan API access",
+            "description": "Member or Viewer role, paused seat (code `SEAT_PAUSED_BY_PLAN`), missing or invalid CSRF token, or the API key lacks the `monitors:write` scope or plan API access",
             "content": {
               "application/json": {
                 "schema": {
@@ -11358,10 +11526,10 @@
     "/api/monitors/bulk-link-server": {
       "post": {
         "tags": [
-          "Monitors"
+          "Server Links"
         ],
         "summary": "Link a batch of monitors to a server",
-        "description": "Records up to 2,000 monitors as running on one server, as confirmed manual links. IDs that are not monitors of your organization are ignored without being reported. Any role except Viewer; API keys need the `monitors:write` scope. Not rate limited.",
+        "description": "Records up to 2,000 monitors as running on one server, as confirmed manual links. IDs that are not monitors of your organization are ignored without being reported. Requires the Owner, Admin or Developer role; API keys need the `monitors:write` scope. Not rate limited.",
         "operationId": "bulkLinkMonitorsToServer",
         "requestBody": {
           "required": true,
@@ -11436,7 +11604,7 @@
             }
           },
           "403": {
-            "description": "Viewer role, paused seat (code `SEAT_PAUSED_BY_PLAN`), missing or invalid CSRF token, no membership in the organization, or the API key lacks the `monitors:write` scope or plan API access",
+            "description": "Member or Viewer role, paused seat (code `SEAT_PAUSED_BY_PLAN`), missing or invalid CSRF token, no membership in the organization, or the API key lacks the `monitors:write` scope or plan API access",
             "content": {
               "application/json": {
                 "schema": {
@@ -12969,6 +13137,72 @@
       }
     }
   },
+  "webhooks": {
+    "alert": {
+      "post": {
+        "summary": "Receive an outgoing alert",
+        "description": "Default JSON sent to the receiving URL configured on the notification channel. [Examples and delivery details](https://docs.visualsentinel.com/guides/outgoing-webhooks). A custom template can replace this body. Discord URLs receive Discord messages.",
+        "operationId": "receiveVisualSentinelAlert",
+        "security": [],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-VS-Delivery-Id",
+            "description": "Hash of the destination URL, a newline and the rendered JSON, shortened to 32 hex characters. Retries and separate alerts with identical bodies at the same destination share this ID. Never discard an alert on that ID alone.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{32}$"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-VS-Delivery-Attempt",
+            "description": "Added by the standard retry queue, beginning with 2.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 2
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-VS-Signature",
+            "description": "When signing is configured, `sha256=` plus the hexadecimal HMAC-SHA256 of the exact request body.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-VS-Timestamp",
+            "description": "Time the signed request was sent. The signature covers the body only.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OutgoingWebhook"
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Alert accepted or duplicate already handled."
+          }
+        }
+      }
+    }
+  },
   "components": {
     "securitySchemes": {
       "SessionAuth": {
@@ -12984,6 +13218,120 @@
       }
     },
     "schemas": {
+      "OutgoingWebhook": {
+        "description": "Default alert sent to a webhook channel. See [outgoing webhooks](https://docs.visualsentinel.com/guides/outgoing-webhooks) for sample bodies and event names.",
+        "type": "object",
+        "required": [
+          "event",
+          "severity",
+          "title",
+          "summary",
+          "facts",
+          "details",
+          "cta",
+          "dedupKey",
+          "timestamp",
+          "organizationId",
+          "metadata"
+        ],
+        "properties": {
+          "event": {
+            "type": "string",
+            "description": "Event name such as `uptime_down` or `visual_change`. Allow new names."
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "warning",
+              "info",
+              "resolved"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "facts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "label",
+                "value"
+              ],
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "details": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "required": [
+                "text"
+              ],
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "cta": {
+            "type": "object",
+            "required": [
+              "label",
+              "url"
+            ],
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            }
+          },
+          "dedupKey": {
+            "type": "string",
+            "description": "Opaque grouping key within the workspace. A later incident can reuse this key."
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC time of the event."
+          },
+          "organizationId": {
+            "type": "string"
+          },
+          "monitorId": {
+            "type": "string"
+          },
+          "serverId": {
+            "type": "string"
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Fields depend on the event. An incident ID and HTTP status are both optional."
+          }
+        }
+      },
       "ServiceDependencyCatalog": {
         "type": "object",
         "required": [
@@ -13867,6 +14215,14 @@
             ],
             "description": "The bot protection product that blocked screenshots, when it was recognised (for example cloudflare or siteground). Null when unknown or not blocked. Returned by the monitor list."
           },
+          "visualCaptureStalledAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When screenshot checks were found not working: the page kept failing to capture for a reason on the page's side for over a day. Null when screenshots work or visual checks are off. Uptime checks and the monitor status are not affected. Returned by the monitor list."
+          },
           "tags": {
             "type": "array",
             "items": {
@@ -13944,7 +14300,8 @@
                   "ok",
                   "unsupported_tld",
                   "lookup_failed",
-                  "not_found"
+                  "not_found",
+                  "no_public_expiry"
                 ]
               },
               "lastCheckedAt": {
@@ -14309,11 +14666,11 @@
           "visualConfig": {
             "type": "object",
             "additionalProperties": true,
-            "description": "Visual check settings: `threshold` (percent of changed pixels that counts as a change, 0 to 100; when omitted, 5 percent applies. The Add monitor form in the app saves 10), `checkInterval` (seconds, at least 900), `viewport` `{ width, height }`, `fullPage`, `excludeSelectors`, video and GIF handling, and `auth` for pages behind a login. Up to 16 KB."
+            "description": "Visual check settings: `threshold` (percent of changed pixels that counts as a change, 0 to 100; when omitted, 5 percent applies, the same as the Add monitor form in the app), `checkInterval` (seconds, at least 900), `viewport` `{ width, height }`, `fullPage`, `excludeSelectors`, video and GIF handling, and `auth` for pages behind a login. Up to 16 KB."
           },
           "dnsEnabled": {
             "type": "boolean",
-            "description": "DNS record change monitoring. Needs a plan with DNS monitoring."
+            "description": "DNS record change monitoring. On create, when omitted, it is turned on for HTTP, HTTPS and DNS monitors on plans that include DNS monitoring, watching A, AAAA, MX, NS and TXT records unless `dnsRecords` names others. Needs a plan with DNS monitoring (403 `FEATURE_RESTRICTED`)."
           },
           "dnsRecords": {
             "type": "object",
@@ -14592,7 +14949,7 @@
                 "type": "number",
                 "minimum": 0,
                 "maximum": 100,
-                "description": "Percent of changed pixels that counts as a change, 0 to 100. A monitor whose visual settings have no threshold uses 5 percent. The Add monitor form in the app saves 10."
+                "description": "Percent of changed pixels that counts as a change, 0 to 100. A monitor whose visual settings have no threshold uses 5 percent, the same as the Add monitor form in the app."
               },
               "checkInterval": {
                 "type": "integer",
@@ -14641,6 +14998,10 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "alertEmailImage": {
+                "type": "boolean",
+                "description": "Whether this monitor's visual change alert email includes a before and after picture of the page. On unless set to false. Never included for a monitor with saved sign-in settings, sign-in headers or credentials in its address."
               },
               "auth": {
                 "type": "object",
@@ -16833,7 +17194,8 @@
         "required": [
           "title",
           "startTime",
-          "endTime"
+          "endTime",
+          "monitorIds"
         ],
         "properties": {
           "title": {
@@ -16858,7 +17220,7 @@
               "type": "string",
               "format": "uuid"
             },
-            "description": "Monitors covered by the window. IDs outside this workspace are ignored."
+            "description": "Monitors covered by the window. At least one must be a monitor of this workspace; IDs outside this workspace are ignored."
           },
           "recurrenceKind": {
             "type": "string",
@@ -16868,7 +17230,7 @@
               "week",
               "month"
             ],
-            "description": "Repeat the window daily, weekly or monthly at the same local time. `none` is a one-off window."
+            "description": "Repeat the window daily, weekly or monthly at the same local time. `none` is a one-off window. A repeating window's `startTime` and `endTime` are saved at whole minutes (the seconds are dropped); a one-off window keeps its seconds."
           },
           "timezone": {
             "type": "string",
@@ -16920,7 +17282,7 @@
               "week",
               "month"
             ],
-            "description": "Repeat the window daily, weekly or monthly at the same local time. `none` is a one-off window."
+            "description": "Repeat the window daily, weekly or monthly at the same local time. `none` is a one-off window. A repeating window's `startTime` and `endTime` are saved at whole minutes (the seconds are dropped); a one-off window keeps its seconds."
           },
           "timezone": {
             "type": "string",
@@ -17712,6 +18074,10 @@
                 "type": "boolean",
                 "description": "A person reported the incident."
               },
+              "serverOwned": {
+                "type": "boolean",
+                "description": "True for an incident that belongs to a server and never to a site (an overloaded server, a server group, a server that went offline). Its page speaks about the server. False for a site's incident, including one whose site was deleted."
+              },
               "reportedBy": {
                 "type": [
                   "object",
@@ -18058,6 +18424,14 @@
                   "null"
                 ],
                 "format": "date-time"
+              },
+              "statusSince": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time",
+                "description": "When the server's status last changed; null when it was never recorded."
               }
             }
           },
@@ -18384,6 +18758,35 @@
               }
             }
           },
+          "earlierOnServer": {
+            "type": "array",
+            "description": "For an incident of a server (no site): up to three earlier resolved incidents of the same server that belonged to no site, newest first. Empty for every other incident.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "durationMs": {
+                  "type": "integer"
+                },
+                "checkType": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "publicPreview": {
             "type": [
               "object",
@@ -18478,7 +18881,7 @@
               "array",
               "null"
             ],
-            "description": "Who was told, per channel, oldest first. Empty for incidents from before delivery records existed; null when the record could not be read.",
+            "description": "Who was told, per channel, oldest first. Empty for incidents from before delivery records existed; null when the record could not be read. For an incident of a server the entries are the channel results of its server alerts: the alert as `opened` and the all-clear as `recovered`. GET /api/incidents/{id}/deliveries returns the same list. A failed channel reads \"Not delivered to this channel\" with no cause. A server incident whose alerts cannot be tied to it (a server that went offline) has an empty list, which means nothing is recorded, not that nothing was sent.",
             "items": {
               "type": "object",
               "properties": {
@@ -18638,6 +19041,7 @@
             "properties": {
               "affectedMonitors": {
                 "type": "array",
+                "description": "For an incident of a server, an entry for a site that was deleted since carries `removed: true` and no link.",
                 "items": {
                   "type": "object",
                   "additionalProperties": true
